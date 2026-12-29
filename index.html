@@ -4,6 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Galería Visual — Estudio de Salas WebP</title>
+  <script>
+    if (new URLSearchParams(window.location.search).has("sala")) {
+      document.documentElement.classList.add("is-shared-viewer");
+    }
+  </script>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     .stage-perspective { perspective: 1400px; transform-style: preserve-3d; }
@@ -12,6 +17,28 @@
     .slice-item { flex: 1; height: 100%; overflow: hidden; position: relative; will-change: transform, opacity; }
     .thumb-strip::-webkit-scrollbar { height: 6px; }
     .thumb-strip::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+
+    /* Zero-flash full-screen viewer for ?sala= links */
+    html.is-shared-viewer body { overflow: hidden; }
+    html.is-shared-viewer header,
+    html.is-shared-viewer #roomBar,
+    html.is-shared-viewer #thumbSection,
+    html.is-shared-viewer #controlsBar,
+    html.is-shared-viewer #viewHud,
+    html.is-shared-viewer #prevBtn,
+    html.is-shared-viewer #nextBtn,
+    html.is-shared-viewer #captionBar,
+    html.is-shared-viewer #progressWrap {
+      display: none !important;
+    }
+    html.is-shared-viewer #stageWrapper {
+      position: fixed !important;
+      inset: 0 !important;
+      width: 100vw !important;
+      height: 100vh !important;
+      max-height: none !important;
+      z-index: 50 !important;
+    }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 antialiased min-h-screen">
@@ -128,7 +155,7 @@
       </div>
 
       <!-- Controls -->
-      <div class="p-3 sm:p-4 border-t border-slate-800 space-y-3">
+      <div id="controlsBar" class="p-3 sm:p-4 border-t border-slate-800 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex flex-wrap items-center gap-2">
             <button id="playBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-500 text-slate-950 hover:bg-sky-400 cursor-pointer">
@@ -196,7 +223,7 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js";
     import {
-      getFirestore, collection, doc, getDocs, getDoc, setDoc, deleteDoc, serverTimestamp, query, orderBy
+      getFirestore, collection, doc, getDocs, getDoc, setDoc, deleteDoc, serverTimestamp, query, orderBy, onSnapshot
     } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
     import {
       getStorage, ref, uploadBytes, getDownloadURL, deleteObject
@@ -860,25 +887,66 @@
     async function init() {
       const params = new URLSearchParams(window.location.search);
       const requestedRoomId = params.get("sala");
-      let openedViaSharedLink = false;
+
+      if (requestedRoomId) {
+        applyViewMode(true, true);
+        let metaSlides = [];
+        let subSlides = [];
+        let roomData = normalizeRoom({ id: requestedRoomId, name: requestedRoomId }, requestedRoomId);
+        state.rooms = [roomData];
+        state.activeRoomId = requestedRoomId;
+
+        const syncSharedRoom = () => {
+          const existingIds = new Set(metaSlides.map(s => s.id));
+          const merged = [...metaSlides];
+          subSlides.forEach(s => { if (!existingIds.has(s.id)) merged.push(s); });
+          roomData.slides = merged;
+
+          if (state.currentIndex >= roomData.slides.length) {
+            state.currentIndex = Math.max(0, roomData.slides.length - 1);
+          }
+
+          if (!state.isAnimating) {
+            renderSlideImmediate();
+          }
+
+          if (roomData.slides.length >= 2 && !state.isPlaying) {
+            startAutoplay();
+          } else if (roomData.slides.length < 2 && state.isPlaying) {
+            stopAutoplay();
+          }
+        };
+
+        onSnapshot(doc(db, "salas", requestedRoomId), (snap) => {
+          if (!snap.exists()) {
+            showBanner("La sala solicitada no existe o fue eliminada.");
+            return;
+          }
+          const updated = normalizeRoom(snap.data(), requestedRoomId);
+          roomData.name = updated.name;
+          roomData.effect = updated.effect;
+          roomData.direction = updated.direction;
+          roomData.duration = updated.duration;
+          roomData.interval = updated.interval;
+          roomData.fit = updated.fit;
+          metaSlides = updated.slides;
+          syncSharedRoom();
+        }, (err) => {
+          showBanner(`Error de sincronización en vivo (${err.code || err.message}).`);
+        });
+
+        onSnapshot(query(collection(db, "salas", requestedRoomId, "slides"), orderBy("createdAt", "asc")), (snap) => {
+          subSlides = [];
+          snap.forEach(d => subSlides.push(d.data()));
+          syncSharedRoom();
+        });
+
+        return;
+      }
 
       try {
-        if (requestedRoomId) {
-          const snap = await getDoc(doc(db, "salas", requestedRoomId));
-          if (snap.exists()) {
-            const room = normalizeRoom(snap.data(), requestedRoomId);
-            await loadSlidesForRoom(room);
-            room.slidesLoaded = true;
-            state.rooms = [room];
-            state.activeRoomId = requestedRoomId;
-            openedViaSharedLink = true;
-            applyViewMode(true, true);
-          }
-        }
-        if (!state.rooms.length) {
-          const snaps = await getDocs(collection(db, "salas"));
-          snaps.forEach(d => state.rooms.push(normalizeRoom(d.data(), d.id)));
-        }
+        const snaps = await getDocs(collection(db, "salas"));
+        snaps.forEach(d => state.rooms.push(normalizeRoom(d.data(), d.id)));
       } catch (err) {
         showBanner(`No se pudo leer Firestore (${err.code || err.message}). Verifica que Firestore esté creado en galeriavisual.`);
       }
@@ -900,10 +968,6 @@
       renderRoomSelect();
       renderSlideImmediate();
       renderThumbs();
-
-      if (openedViaSharedLink && active?.slides.length >= 2) {
-        startAutoplay();
-      }
     }
 
     init();
