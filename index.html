@@ -20,6 +20,7 @@
     <!-- Status / Error Banner -->
     <div id="statusBanner" class="hidden p-3 rounded-xl bg-rose-950/70 border border-rose-700/60 text-rose-200 text-xs flex flex-wrap items-center justify-between gap-2">
       <span id="statusBannerText"></span>
+      <button id="closeBannerBtn" type="button" class="px-2 py-0.5 rounded bg-rose-900/60 hover:bg-rose-800 cursor-pointer">Cerrar</button>
     </div>
 
     <!-- Header -->
@@ -52,7 +53,7 @@
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-2 flex-1 min-w-0">
           <label for="roomSelect" class="text-xs font-medium text-slate-400">Sala:</label>
-          <select id="roomSelect" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-950 text-slate-100 border border-slate-700 max-w-[220px]"></select>
+          <select id="roomSelect" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-950 text-slate-100 border border-slate-700 max-w-[240px]"></select>
           <button id="newRoomBtn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 border border-slate-700 hover:bg-slate-700 cursor-pointer">+ Nueva sala</button>
           <button id="renameRoomBtn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-950 text-slate-300 border border-slate-800 hover:text-white cursor-pointer">Renombrar</button>
           <button id="deleteRoomBtn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-950 text-slate-300 border border-slate-800 hover:text-rose-400 cursor-pointer">Eliminar</button>
@@ -96,7 +97,7 @@
 
         <div id="dropOverlay" class="hidden absolute inset-0 z-40 bg-slate-950/80 backdrop-blur-sm flex flex-col items-center justify-center border-2 border-dashed border-sky-400 m-2 rounded-lg pointer-events-none">
           <p class="text-sm font-semibold">Suelta tus imágenes aquí</p>
-          <p class="text-xs text-slate-400 mt-1">Se optimizarán a WebP y se subirán a Firebase Storage</p>
+          <p class="text-xs text-slate-400 mt-1">Se optimizarán a WebP y se guardarán en la sala</p>
         </div>
 
         <button id="prevBtn" type="button" aria-label="Anterior" class="absolute left-3 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-slate-900/80 border border-slate-700 flex items-center justify-center hover:bg-slate-800 cursor-pointer">&#10094;</button>
@@ -178,7 +179,7 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js";
     import {
-      getFirestore, collection, doc, getDocs, getDoc, setDoc, deleteDoc, serverTimestamp
+      getFirestore, collection, doc, getDocs, getDoc, setDoc, deleteDoc, serverTimestamp, query, orderBy
     } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
     import {
       getStorage, ref, uploadBytes, getDownloadURL, deleteObject
@@ -197,6 +198,7 @@
       isAnimating: false,
       viewMode: false,
       shuffle: false,
+      storageAvailable: true,
       progressRaf: null,
       lastTick: 0
     };
@@ -204,16 +206,31 @@
     const $ = (id) => document.getElementById(id);
     const getActiveRoom = () => state.rooms.find(r => r.id === state.activeRoomId) || state.rooms[0];
 
+    function normalizeRoom(raw, idFallback = "sala-principal") {
+      return {
+        id: raw?.id || idFallback,
+        name: raw?.name || "Sala Principal",
+        effect: raw?.effect || "parallax",
+        direction: raw?.direction || "horizontal",
+        duration: Number(raw?.duration) || 700,
+        interval: Number(raw?.interval) || 3500,
+        fit: raw?.fit || "cover",
+        slides: Array.isArray(raw?.slides) ? raw.slides : []
+      };
+    }
+
     function showBanner(msg) {
       $("statusBannerText").textContent = msg;
       $("statusBanner").classList.remove("hidden");
     }
 
+    $("closeBannerBtn").onclick = () => $("statusBanner").classList.add("hidden");
+
     function formatBytes(b) {
       return b < 1024 * 1024 ? `${Math.round(b / 1024)} KB` : `${(b / (1024 * 1024)).toFixed(2)} MB`;
     }
 
-    function optimizeToWebPBlob(file, quality = 0.82, maxDim = 1920) {
+    function optimizeToWebP(file, quality = 0.82, maxDim = 1600) {
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => {
@@ -229,10 +246,19 @@
             c.width = w;
             c.height = h;
             c.getContext("2d").drawImage(img, 0, 0, w, h);
+
+            // Ensure dataUrl fits comfortably under Firestore's 1MB doc limit if used as fallback
+            let q = quality;
+            let dataUrl = c.toDataURL("image/webp", q);
+            while (dataUrl.length > 750000 && q > 0.35) {
+              q -= 0.12;
+              dataUrl = c.toDataURL("image/webp", q);
+            }
+
             c.toBlob((blob) => {
               if (!blob) return reject(new Error("Error al convertir a WebP"));
-              resolve({ blob, width: w, height: h });
-            }, "image/webp", quality);
+              resolve({ blob, dataUrl, width: w, height: h });
+            }, "image/webp", q);
           };
           img.onerror = reject;
           img.src = reader.result;
@@ -242,12 +268,37 @@
       });
     }
 
-    async function persistRoom(room) {
+    async function loadSlidesForRoom(room) {
       try {
-        await setDoc(doc(db, "salas", room.id), {
-          ...room,
+        const q = query(collection(db, "salas", room.id, "slides"), orderBy("createdAt", "asc"));
+        const snap = await getDocs(q);
+        const subSlides = [];
+        snap.forEach(d => subSlides.push(d.data()));
+        if (subSlides.length > 0) {
+          // Merge without duplicates
+          const existingIds = new Set(room.slides.map(s => s.id));
+          subSlides.forEach(s => { if (!existingIds.has(s.id)) room.slides.push(s); });
+        }
+      } catch {
+        // Ignore if subcollection doesn't exist yet
+      }
+    }
+
+    async function persistRoomMeta(room) {
+      try {
+        const metaOnly = {
+          id: room.id,
+          name: room.name,
+          effect: room.effect,
+          direction: room.direction,
+          duration: room.duration,
+          interval: room.interval,
+          fit: room.fit,
+          // Keep Storage-hosted slides in room doc, subcollection slides stay in subcollection
+          slides: room.slides.filter(s => !s.inSubcollection),
           updatedAt: serverTimestamp()
-        });
+        };
+        await setDoc(doc(db, "salas", room.id), metaOnly);
       } catch (err) {
         showBanner(`Error al guardar en Firestore (${err.code || err.message}). Verifica las reglas de Firestore.`);
       }
@@ -351,8 +402,11 @@
           if (removed.storagePath) {
             deleteObject(ref(storage, removed.storagePath)).catch(() => {});
           }
+          if (removed.inSubcollection) {
+            deleteDoc(doc(db, "salas", room.id, "slides", removed.id)).catch(() => {});
+          }
           if (state.currentIndex >= room.slides.length) state.currentIndex = Math.max(0, room.slides.length - 1);
-          await persistRoom(room);
+          await persistRoomMeta(room);
           renderRoomSelect();
           renderSlideImmediate();
           renderThumbs();
@@ -368,41 +422,60 @@
       const room = getActiveRoom();
       if (!files.length || !room) return;
 
-      $("webpStats").textContent = `Optimizando y subiendo ${files.length} imagen(es) a WebP...`;
+      $("webpStats").textContent = `Optimizando ${files.length} imagen(es) a WebP...`;
       const quality = parseFloat($("webpQualitySelect").value);
-      let origTotal = 0, webpTotal = 0;
+      let origTotal = 0, webpTotal = 0, usedFallback = false;
 
       try {
         for (const file of files) {
-          const { blob } = await optimizeToWebPBlob(file, quality);
+          const { blob, dataUrl } = await optimizeToWebP(file, quality);
           origTotal += file.size;
           webpTotal += blob.size;
 
           const cleanName = file.name.replace(/\.[^.]+$/, "");
-          const storagePath = `salas/${room.id}/${Date.now()}-${cleanName}.webp`;
-          const storageRef = ref(storage, storagePath);
-          await uploadBytes(storageRef, blob, { contentType: "image/webp" });
-          const url = await getDownloadURL(storageRef);
+          const slideId = `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          let slideObj = null;
 
-          room.slides.push({
-            id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            name: cleanName,
-            url,
-            storagePath,
-            originalBytes: file.size,
-            webpBytes: blob.size
-          });
+          if (state.storageAvailable) {
+            try {
+              const storagePath = `salas/${room.id}/${Date.now()}-${cleanName}.webp`;
+              const storageRef = ref(storage, storagePath);
+              await uploadBytes(storageRef, blob, { contentType: "image/webp" });
+              const url = await getDownloadURL(storageRef);
+              slideObj = { id: slideId, name: cleanName, url, storagePath, originalBytes: file.size, webpBytes: blob.size };
+            } catch {
+              // Storage not enabled/accessible (e.g. Spark plan): seamlessly use Firestore subcollection
+              state.storageAvailable = false;
+            }
+          }
+
+          if (!slideObj) {
+            usedFallback = true;
+            slideObj = {
+              id: slideId,
+              name: cleanName,
+              url: dataUrl,
+              inSubcollection: true,
+              originalBytes: file.size,
+              webpBytes: blob.size,
+              createdAt: Date.now()
+            };
+            await setDoc(doc(db, "salas", room.id, "slides", slideId), slideObj);
+          }
+
+          room.slides.push(slideObj);
         }
 
         const pct = origTotal > 0 ? Math.max(0, Math.round((1 - webpTotal / origTotal) * 100)) : 0;
-        $("webpStats").textContent = `WebP: ${formatBytes(origTotal)} → ${formatBytes(webpTotal)} (-${pct}%)`;
-        await persistRoom(room);
+        const dest = usedFallback ? "Firestore" : "Storage";
+        $("webpStats").textContent = `WebP (${dest}): ${formatBytes(origTotal)} → ${formatBytes(webpTotal)} (-${pct}%)`;
+        await persistRoomMeta(room);
         renderRoomSelect();
         renderSlideImmediate();
         renderThumbs();
       } catch (err) {
-        $("webpStats").textContent = "Error al subir";
-        showBanner(`Error al subir a Firebase Storage (${err.code || err.message}). Verifica las reglas de Storage.`);
+        $("webpStats").textContent = "Error al guardar";
+        showBanner(`No se pudo guardar en Firestore (${err.code || err.message}). Verifica que Firestore esté habilitado y con las reglas publicadas.`);
       }
     }
 
@@ -524,7 +597,8 @@
 
       const ctx = fxCanvas.getContext("2d");
       const imgA = new Image(), imgB = new Image();
-      imgA.crossOrigin = "anonymous"; imgB.crossOrigin = "anonymous";
+      if (!prevSlide.url.startsWith("data:")) imgA.crossOrigin = "anonymous";
+      if (!nextSlide.url.startsWith("data:")) imgB.crossOrigin = "anonymous";
       imgA.src = prevSlide.url; imgB.src = nextSlide.url;
 
       let loaded = 0;
@@ -637,18 +711,23 @@
       const r = getActiveRoom(); if (!r) return;
       r.fit = r.fit === "cover" ? "contain" : "cover";
       $("fitLabel").textContent = r.fit === "cover" ? "Cubrir" : "Contener";
-      await persistRoom(r);
+      await persistRoomMeta(r);
       renderSlideImmediate();
     };
-    $("effectSelect").onchange = async (e) => { const r = getActiveRoom(); if (r) { r.effect = e.target.value; await persistRoom(r); } };
-    $("directionSelect").onchange = async (e) => { const r = getActiveRoom(); if (r) { r.direction = e.target.value; await persistRoom(r); } };
-    $("durationRange").oninput = async (e) => { const r = getActiveRoom(); if (r) { r.duration = Number(e.target.value); $("durationVal").textContent = `${r.duration}ms`; await persistRoom(r); } };
-    $("intervalRange").oninput = async (e) => { const r = getActiveRoom(); if (r) { r.interval = Number(e.target.value); $("intervalVal").textContent = `${(r.interval / 1000).toFixed(1)}s`; await persistRoom(r); } };
+    $("effectSelect").onchange = async (e) => { const r = getActiveRoom(); if (r) { r.effect = e.target.value; await persistRoomMeta(r); } };
+    $("directionSelect").onchange = async (e) => { const r = getActiveRoom(); if (r) { r.direction = e.target.value; await persistRoomMeta(r); } };
+    $("durationRange").oninput = async (e) => { const r = getActiveRoom(); if (r) { r.duration = Number(e.target.value); $("durationVal").textContent = `${r.duration}ms`; await persistRoomMeta(r); } };
+    $("intervalRange").oninput = async (e) => { const r = getActiveRoom(); if (r) { r.interval = Number(e.target.value); $("intervalVal").textContent = `${(r.interval / 1000).toFixed(1)}s`; await persistRoomMeta(r); } };
 
-    $("roomSelect").onchange = () => {
+    $("roomSelect").onchange = async () => {
       stopAutoplay();
       state.activeRoomId = $("roomSelect").value;
       state.currentIndex = 0;
+      const room = getActiveRoom();
+      if (room && !room.slidesLoaded) {
+        await loadSlidesForRoom(room);
+        room.slidesLoaded = true;
+      }
       renderRoomSelect();
       renderSlideImmediate();
       renderThumbs();
@@ -658,11 +737,12 @@
       const name = prompt("Nombre de la nueva sala:", `Sala ${state.rooms.length + 1}`);
       if (!name?.trim()) return;
       const id = `${name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${Math.random().toString(36).slice(2, 6)}`;
-      const room = { id, name: name.trim(), effect: "parallax", direction: "horizontal", duration: 700, interval: 3500, fit: "cover", slides: [] };
+      const room = normalizeRoom({ id, name: name.trim(), slides: [] });
+      room.slidesLoaded = true;
       state.rooms.push(room);
       state.activeRoomId = id;
       state.currentIndex = 0;
-      await persistRoom(room);
+      await persistRoomMeta(room);
       renderRoomSelect();
       renderSlideImmediate();
       renderThumbs();
@@ -673,7 +753,7 @@
       const name = prompt("Nuevo nombre:", r.name);
       if (!name?.trim()) return;
       r.name = name.trim();
-      await persistRoom(r);
+      await persistRoomMeta(r);
       renderRoomSelect();
       updateMeta();
     };
@@ -690,7 +770,6 @@
       renderThumbs();
     };
 
-    // Drag & drop + Paste + Keyboard + Swipe
     ["dragenter", "dragover"].forEach(ev => $("stageWrapper").addEventListener(ev, (e) => { e.preventDefault(); $("dropOverlay").classList.remove("hidden"); }));
     ["dragleave", "drop"].forEach(ev => $("stageWrapper").addEventListener(ev, (e) => { e.preventDefault(); $("dropOverlay").classList.add("hidden"); }));
     $("stageWrapper").addEventListener("drop", (e) => { if (e.dataTransfer?.files?.length) handleFiles(e.dataTransfer.files); });
@@ -724,26 +803,36 @@
         if (requestedRoomId) {
           const snap = await getDoc(doc(db, "salas", requestedRoomId));
           if (snap.exists()) {
-            state.rooms = [snap.data()];
+            const room = normalizeRoom(snap.data(), requestedRoomId);
+            await loadSlidesForRoom(room);
+            room.slidesLoaded = true;
+            state.rooms = [room];
             state.activeRoomId = requestedRoomId;
             applyViewMode(true);
           }
         }
         if (!state.rooms.length) {
           const snaps = await getDocs(collection(db, "salas"));
-          snaps.forEach(d => state.rooms.push(d.data()));
+          snaps.forEach(d => state.rooms.push(normalizeRoom(d.data(), d.id)));
         }
       } catch (err) {
-        showBanner(`No se pudo leer Firestore (${err.code || err.message}). Revisa tus reglas de seguridad.`);
+        showBanner(`No se pudo leer Firestore (${err.code || err.message}). Verifica que Firestore esté creado en galeriavisual.`);
       }
 
       if (!state.rooms.length) {
-        const def = { id: "sala-principal", name: "Sala Principal", effect: "parallax", direction: "horizontal", duration: 700, interval: 3500, fit: "cover", slides: [] };
+        const def = normalizeRoom({ id: "sala-principal", name: "Sala Principal" });
+        def.slidesLoaded = true;
         state.rooms = [def];
-        await persistRoom(def);
+        await persistRoomMeta(def);
       }
 
       state.activeRoomId = state.activeRoomId || state.rooms[0].id;
+      const active = getActiveRoom();
+      if (active && !active.slidesLoaded) {
+        await loadSlidesForRoom(active);
+        active.slidesLoaded = true;
+      }
+
       renderRoomSelect();
       renderSlideImmediate();
       renderThumbs();
