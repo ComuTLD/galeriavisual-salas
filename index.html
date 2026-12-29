@@ -1,0 +1,755 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Galería Visual — Estudio de Salas WebP</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .stage-perspective { perspective: 1400px; transform-style: preserve-3d; }
+    .slide-layer { position: absolute; inset: 0; width: 100%; height: 100%; backface-visibility: hidden; will-change: transform, opacity, filter; }
+    .slice-container { position: absolute; inset: 0; display: flex; pointer-events: none; z-index: 20; }
+    .slice-item { flex: 1; height: 100%; overflow: hidden; position: relative; will-change: transform, opacity; }
+    .thumb-strip::-webkit-scrollbar { height: 6px; }
+    .thumb-strip::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 antialiased min-h-screen">
+  <div class="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-4">
+
+    <!-- Status / Error Banner -->
+    <div id="statusBanner" class="hidden p-3 rounded-xl bg-rose-950/70 border border-rose-700/60 text-rose-200 text-xs flex flex-wrap items-center justify-between gap-2">
+      <span id="statusBannerText"></span>
+    </div>
+
+    <!-- Header -->
+    <header class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+      <div class="min-w-0">
+        <div class="flex items-center gap-2">
+          <h1 class="text-lg sm:text-xl font-semibold tracking-tight truncate">Galería Visual — Salas</h1>
+          <span id="modeBadge" class="px-2 py-0.5 rounded-full text-xs font-medium bg-slate-800 text-slate-200 border border-slate-700">Editor</span>
+          <span id="fbBadge" class="px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-950 text-emerald-300 border border-emerald-800">Firebase: galeriavisual</span>
+        </div>
+        <p class="text-xs text-slate-400 mt-0.5">
+          Conjuntos de salas con imágenes optimizadas en WebP y links de visualización compartibles.
+        </p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="toggleViewBtn" type="button"
+          class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700 transition cursor-pointer">
+          Modo Visualización
+        </button>
+        <button id="copyLinkBtn" type="button"
+          class="px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-500 text-slate-950 hover:bg-sky-400 transition cursor-pointer">
+          <span id="copyLinkLabel">Copiar link de sala</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Room Management Bar -->
+    <section id="roomBar" class="bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+          <label for="roomSelect" class="text-xs font-medium text-slate-400">Sala:</label>
+          <select id="roomSelect" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-950 text-slate-100 border border-slate-700 max-w-[220px]"></select>
+          <button id="newRoomBtn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 border border-slate-700 hover:bg-slate-700 cursor-pointer">+ Nueva sala</button>
+          <button id="renameRoomBtn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-950 text-slate-300 border border-slate-800 hover:text-white cursor-pointer">Renombrar</button>
+          <button id="deleteRoomBtn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-950 text-slate-300 border border-slate-800 hover:text-rose-400 cursor-pointer">Eliminar</button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <label class="flex items-center gap-1.5 text-xs text-slate-400 bg-slate-950 px-2.5 py-1.5 rounded-lg border border-slate-800">
+            <span>WebP:</span>
+            <select id="webpQualitySelect" class="bg-transparent text-slate-100 font-mono focus:outline-none">
+              <option value="0.9">90%</option>
+              <option value="0.82" selected>82%</option>
+              <option value="0.7">70%</option>
+            </select>
+          </label>
+          <input id="fileInput" type="file" accept="image/*" multiple class="hidden" />
+          <button id="uploadBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-500 text-slate-950 hover:bg-sky-400 cursor-pointer">
+            Subir imágenes (WebP)
+          </button>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800 text-xs">
+        <div class="flex items-center gap-2 min-w-0 flex-1">
+          <span class="text-slate-400 shrink-0">Link de visualización:</span>
+          <code id="shareUrlBox" class="px-2 py-1 rounded bg-slate-950 border border-slate-800 text-slate-200 font-mono truncate max-w-md select-all">—</code>
+        </div>
+        <div id="webpStats" class="text-slate-400 font-mono">Conectado a galeriavisual</div>
+      </div>
+    </section>
+
+    <!-- Main Stage -->
+    <section class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-lg">
+      <div id="stageWrapper" class="relative w-full aspect-[16/9] min-h-[280px] max-h-[70vh] bg-slate-950 overflow-hidden select-none stage-perspective">
+        <div id="emptyState" class="hidden absolute inset-0 flex flex-col items-center justify-center p-6 text-center z-30">
+          <p class="text-sm font-medium text-slate-200">Esta sala aún no tiene imágenes</p>
+          <p class="text-xs text-slate-400 mt-1">Arrastra imágenes aquí, pega con Ctrl+V o usa "Subir imágenes (WebP)".</p>
+        </div>
+
+        <div id="slidesContainer" class="absolute inset-0 w-full h-full stage-perspective"></div>
+        <canvas id="fxCanvas" class="hidden absolute inset-0 w-full h-full z-20 pointer-events-none"></canvas>
+
+        <div id="dropOverlay" class="hidden absolute inset-0 z-40 bg-slate-950/80 backdrop-blur-sm flex flex-col items-center justify-center border-2 border-dashed border-sky-400 m-2 rounded-lg pointer-events-none">
+          <p class="text-sm font-semibold">Suelta tus imágenes aquí</p>
+          <p class="text-xs text-slate-400 mt-1">Se optimizarán a WebP y se subirán a Firebase Storage</p>
+        </div>
+
+        <button id="prevBtn" type="button" aria-label="Anterior" class="absolute left-3 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-slate-900/80 border border-slate-700 flex items-center justify-center hover:bg-slate-800 cursor-pointer">&#10094;</button>
+        <button id="nextBtn" type="button" aria-label="Siguiente" class="absolute right-3 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-slate-900/80 border border-slate-700 flex items-center justify-center hover:bg-slate-800 cursor-pointer">&#10095;</button>
+
+        <div class="absolute bottom-3 left-3 right-3 z-30 flex items-center justify-between gap-2 pointer-events-none">
+          <div class="px-2.5 py-1 rounded-md bg-slate-900/80 border border-slate-700 text-xs font-medium truncate max-w-[70%]"><span id="slideTitle">—</span></div>
+          <div class="px-2.5 py-1 rounded-md bg-slate-900/80 border border-slate-700 text-xs font-mono"><span id="slideCounter">0 / 0</span></div>
+        </div>
+        <div class="absolute bottom-0 left-0 right-0 h-1 bg-slate-800 z-30"><div id="progressBar" class="h-full bg-sky-500 w-0"></div></div>
+      </div>
+
+      <!-- Controls -->
+      <div class="p-3 sm:p-4 border-t border-slate-800 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="playBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-500 text-slate-950 hover:bg-sky-400 cursor-pointer">
+              <span id="playLabel">Reproducir</span>
+            </button>
+            <button id="shuffleBtn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-700 bg-slate-950 text-slate-300 cursor-pointer">
+              Aleatorio
+            </button>
+            <button id="fitBtn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-700 bg-slate-950 text-slate-300 cursor-pointer">
+              Ajuste: <span id="fitLabel" class="text-white">Cubrir</span>
+            </button>
+            <button id="fullscreenBtn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-700 bg-slate-950 text-slate-300 cursor-pointer">
+              Pantalla completa
+            </button>
+          </div>
+
+          <div id="effectControls" class="flex flex-wrap items-center gap-2">
+            <label for="effectSelect" class="text-xs text-slate-400">Efecto:</label>
+            <select id="effectSelect" class="px-2.5 py-1.5 rounded-lg text-xs bg-slate-950 border border-slate-700">
+              <option value="slide">Deslizamiento Clásico</option>
+              <option value="parallax">Desplazamiento Profundo (Parallax)</option>
+              <option value="cube">Cubo 3D</option>
+              <option value="cards">Cartas 3D (Coverflow)</option>
+              <option value="blinds">Persianas / Franjas</option>
+              <option value="liquid">Onda Líquida (Canvas)</option>
+              <option value="kenburns">Zoom y Desvanecimiento</option>
+            </select>
+            <select id="directionSelect" class="px-2.5 py-1.5 rounded-lg text-xs bg-slate-950 border border-slate-700">
+              <option value="horizontal">Horizontal</option>
+              <option value="vertical">Vertical</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="slidersRow" class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800">
+          <label class="flex items-center justify-between gap-3 text-xs text-slate-400">
+            <span>Velocidad de transición</span>
+            <div class="flex items-center gap-2 flex-1 max-w-[220px]">
+              <input id="durationRange" type="range" min="300" max="1500" step="50" value="700" class="w-full accent-sky-500" />
+              <span id="durationVal" class="font-mono text-slate-200 w-12 text-right">700ms</span>
+            </div>
+          </label>
+          <label class="flex items-center justify-between gap-3 text-xs text-slate-400">
+            <span>Intervalo automático</span>
+            <div class="flex items-center gap-2 flex-1 max-w-[220px]">
+              <input id="intervalRange" type="range" min="1500" max="8000" step="500" value="3500" class="w-full accent-sky-500" />
+              <span id="intervalVal" class="font-mono text-slate-200 w-12 text-right">3.5s</span>
+            </div>
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <!-- Thumbnails -->
+    <section id="thumbSection" class="bg-slate-900 border border-slate-800 rounded-xl p-3">
+      <div class="flex items-center justify-between mb-2">
+        <span class="text-xs font-medium text-slate-400">Imágenes WebP de la sala (<span id="countBadge" class="text-slate-100 font-mono">0</span>)</span>
+        <span class="text-xs text-slate-500 hidden sm:inline">Usa ← → o desliza para navegar</span>
+      </div>
+      <div id="thumbStrip" class="thumb-strip flex items-center gap-2.5 overflow-x-auto pb-1"></div>
+    </section>
+
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js";
+    import {
+      getFirestore, collection, doc, getDocs, getDoc, setDoc, deleteDoc, serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
+    import {
+      getStorage, ref, uploadBytes, getDownloadURL, deleteObject
+    } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-storage.js";
+    import { firebaseConfig } from "./firebase-config.js";
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    const storage = getStorage(app);
+
+    const state = {
+      rooms: [],
+      activeRoomId: null,
+      currentIndex: 0,
+      isPlaying: false,
+      isAnimating: false,
+      viewMode: false,
+      shuffle: false,
+      progressRaf: null,
+      lastTick: 0
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const getActiveRoom = () => state.rooms.find(r => r.id === state.activeRoomId) || state.rooms[0];
+
+    function showBanner(msg) {
+      $("statusBannerText").textContent = msg;
+      $("statusBanner").classList.remove("hidden");
+    }
+
+    function formatBytes(b) {
+      return b < 1024 * 1024 ? `${Math.round(b / 1024)} KB` : `${(b / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function optimizeToWebPBlob(file, quality = 0.82, maxDim = 1920) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            let w = img.width, h = img.height;
+            if (w > maxDim || h > maxDim) {
+              const r = Math.min(maxDim / w, maxDim / h);
+              w = Math.round(w * r);
+              h = Math.round(h * r);
+            }
+            const c = document.createElement("canvas");
+            c.width = w;
+            c.height = h;
+            c.getContext("2d").drawImage(img, 0, 0, w, h);
+            c.toBlob((blob) => {
+              if (!blob) return reject(new Error("Error al convertir a WebP"));
+              resolve({ blob, width: w, height: h });
+            }, "image/webp", quality);
+          };
+          img.onerror = reject;
+          img.src = reader.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function persistRoom(room) {
+      try {
+        await setDoc(doc(db, "salas", room.id), {
+          ...room,
+          updatedAt: serverTimestamp()
+        });
+      } catch (err) {
+        showBanner(`Error al guardar en Firestore (${err.code || err.message}). Verifica las reglas de Firestore.`);
+      }
+    }
+
+    function getShareUrl(roomId) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("sala", roomId);
+      return url.toString();
+    }
+
+    function applyViewMode(isView) {
+      state.viewMode = isView;
+      $("modeBadge").textContent = isView ? "Visualización" : "Editor";
+      $("toggleViewBtn").textContent = isView ? "Volver al Editor" : "Modo Visualización";
+      $("roomBar").classList.toggle("hidden", isView);
+      $("thumbSection").classList.toggle("hidden", isView);
+      $("effectControls").classList.toggle("hidden", isView);
+      $("slidersRow").classList.toggle("hidden", isView);
+    }
+
+    function renderRoomSelect() {
+      const sel = $("roomSelect");
+      sel.innerHTML = "";
+      state.rooms.forEach(r => {
+        const opt = document.createElement("option");
+        opt.value = r.id;
+        opt.textContent = `${r.name} (${r.slides.length})`;
+        sel.appendChild(opt);
+      });
+      sel.value = state.activeRoomId;
+      const room = getActiveRoom();
+      if (room) {
+        $("shareUrlBox").textContent = getShareUrl(room.id);
+        $("effectSelect").value = room.effect;
+        $("directionSelect").value = room.direction;
+        $("durationRange").value = room.duration;
+        $("durationVal").textContent = `${room.duration}ms`;
+        $("intervalRange").value = room.interval;
+        $("intervalVal").textContent = `${(room.interval / 1000).toFixed(1)}s`;
+        $("fitLabel").textContent = room.fit === "contain" ? "Contener" : "Cubrir";
+      }
+    }
+
+    function updateMeta() {
+      const room = getActiveRoom();
+      const slides = room?.slides || [];
+      $("emptyState").classList.toggle("hidden", slides.length > 0);
+      $("prevBtn").classList.toggle("hidden", slides.length < 2);
+      $("nextBtn").classList.toggle("hidden", slides.length < 2);
+      $("countBadge").textContent = slides.length;
+      $("slideTitle").textContent = slides.length ? (slides[state.currentIndex]?.name || "Imagen") : (room?.name || "Sin imágenes");
+      $("slideCounter").textContent = slides.length ? `${state.currentIndex + 1} / ${slides.length}` : "0 / 0";
+    }
+
+    function createSlideEl(slide) {
+      const room = getActiveRoom();
+      const wrap = document.createElement("div");
+      wrap.className = "slide-layer flex items-center justify-center bg-slate-950";
+      const img = document.createElement("img");
+      img.src = slide.url;
+      img.alt = slide.name;
+      img.draggable = false;
+      img.className = `w-full h-full ${room?.fit === "contain" ? "object-contain" : "object-cover"}`;
+      wrap.appendChild(img);
+      return wrap;
+    }
+
+    function renderSlideImmediate() {
+      $("slidesContainer").innerHTML = "";
+      $("fxCanvas").classList.add("hidden");
+      const room = getActiveRoom();
+      if (!room || !room.slides.length) { updateMeta(); return; }
+      if (state.currentIndex >= room.slides.length) state.currentIndex = 0;
+      $("slidesContainer").appendChild(createSlideEl(room.slides[state.currentIndex]));
+      updateMeta();
+    }
+
+    function renderThumbs() {
+      const strip = $("thumbStrip");
+      strip.innerHTML = "";
+      const room = getActiveRoom();
+      if (!room) return;
+      room.slides.forEach((slide, idx) => {
+        const div = document.createElement("div");
+        div.className = `relative group shrink-0 w-24 h-14 rounded-lg overflow-hidden border-2 cursor-pointer ${
+          idx === state.currentIndex ? "border-sky-500" : "border-slate-700 opacity-75 hover:opacity-100"
+        }`;
+        const img = document.createElement("img");
+        img.src = slide.url;
+        img.className = "w-full h-full object-cover";
+        div.appendChild(img);
+
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "absolute top-1 right-1 w-5 h-5 rounded-full bg-slate-950/85 text-xs flex items-center justify-center opacity-0 group-hover:opacity-100 hover:bg-rose-600";
+        del.innerHTML = "&times;";
+        del.onclick = async (e) => {
+          e.stopPropagation();
+          const removed = room.slides.splice(idx, 1)[0];
+          if (removed.storagePath) {
+            deleteObject(ref(storage, removed.storagePath)).catch(() => {});
+          }
+          if (state.currentIndex >= room.slides.length) state.currentIndex = Math.max(0, room.slides.length - 1);
+          await persistRoom(room);
+          renderRoomSelect();
+          renderSlideImmediate();
+          renderThumbs();
+        };
+        div.appendChild(del);
+        div.onclick = () => { if (idx !== state.currentIndex) goToSlide(idx, idx > state.currentIndex ? 1 : -1); };
+        strip.appendChild(div);
+      });
+    }
+
+    async function handleFiles(fileList) {
+      const files = Array.from(fileList).filter(f => f.type.startsWith("image/"));
+      const room = getActiveRoom();
+      if (!files.length || !room) return;
+
+      $("webpStats").textContent = `Optimizando y subiendo ${files.length} imagen(es) a WebP...`;
+      const quality = parseFloat($("webpQualitySelect").value);
+      let origTotal = 0, webpTotal = 0;
+
+      try {
+        for (const file of files) {
+          const { blob } = await optimizeToWebPBlob(file, quality);
+          origTotal += file.size;
+          webpTotal += blob.size;
+
+          const cleanName = file.name.replace(/\.[^.]+$/, "");
+          const storagePath = `salas/${room.id}/${Date.now()}-${cleanName}.webp`;
+          const storageRef = ref(storage, storagePath);
+          await uploadBytes(storageRef, blob, { contentType: "image/webp" });
+          const url = await getDownloadURL(storageRef);
+
+          room.slides.push({
+            id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: cleanName,
+            url,
+            storagePath,
+            originalBytes: file.size,
+            webpBytes: blob.size
+          });
+        }
+
+        const pct = origTotal > 0 ? Math.max(0, Math.round((1 - webpTotal / origTotal) * 100)) : 0;
+        $("webpStats").textContent = `WebP: ${formatBytes(origTotal)} → ${formatBytes(webpTotal)} (-${pct}%)`;
+        await persistRoom(room);
+        renderRoomSelect();
+        renderSlideImmediate();
+        renderThumbs();
+      } catch (err) {
+        $("webpStats").textContent = "Error al subir";
+        showBanner(`Error al subir a Firebase Storage (${err.code || err.message}). Verifica las reglas de Storage.`);
+      }
+    }
+
+    function goToSlide(targetIdx, dir = 1) {
+      const room = getActiveRoom();
+      if (!room || room.slides.length < 2 || state.isAnimating || targetIdx === state.currentIndex) return;
+      state.isAnimating = true;
+
+      const prevIdx = state.currentIndex;
+      state.currentIndex = (targetIdx + room.slides.length) % room.slides.length;
+      updateMeta();
+      renderThumbs();
+
+      const dur = room.duration;
+      const isVert = room.direction === "vertical";
+      const effect = room.effect;
+      const container = $("slidesContainer");
+
+      if (effect === "liquid") {
+        runLiquidCanvasTransition(room.slides[prevIdx], room.slides[state.currentIndex], dir, dur, room.fit);
+        return;
+      }
+      if (effect === "blinds") {
+        runBlindsTransition(room.slides[prevIdx], room.slides[state.currentIndex], dir, dur, room.fit);
+        return;
+      }
+
+      const outEl = container.firstElementChild || createSlideEl(room.slides[prevIdx]);
+      const inEl = createSlideEl(room.slides[state.currentIndex]);
+      container.innerHTML = "";
+      container.appendChild(outEl);
+      container.appendChild(inEl);
+
+      const easing = "cubic-bezier(0.22, 1, 0.36, 1)";
+      const axis = isVert ? "Y" : "X";
+      let outFrames = [{ transform: `translate${axis}(0%)` }, { transform: `translate${axis}(${-dir * 100}%)` }];
+      let inFrames = [{ transform: `translate${axis}(${dir * 100}%)` }, { transform: `translate${axis}(0%)` }];
+
+      if (effect === "parallax") {
+        outEl.style.zIndex = "1"; inEl.style.zIndex = "2";
+        outFrames = [{ transform: `translate${axis}(0%) scale(1)` }, { transform: `translate${axis}(${-dir * 32}%) scale(0.92)` }];
+        inFrames = [{ transform: `translate${axis}(${dir * 100}%) scale(1.04)` }, { transform: `translate${axis}(0%) scale(1)` }];
+      } else if (effect === "cube") {
+        const w = $("stageWrapper").clientWidth;
+        const h = $("stageWrapper").clientHeight;
+        const dist = (isVert ? h : w) / 2;
+        const rotAxis = isVert ? "X" : "Y";
+        const angle = isVert ? -dir * 90 : dir * 90;
+        outFrames = [
+          { transform: `translateZ(${dist}px) rotate${rotAxis}(0deg) translateZ(${dist}px)` },
+          { transform: `translateZ(-${dist}px) rotate${rotAxis}(${-angle}deg) translateZ(${dist}px)`, opacity: 0.75 }
+        ];
+        inFrames = [
+          { transform: `translateZ(-${dist}px) rotate${rotAxis}(${angle}deg) translateZ(${dist}px)`, opacity: 0.75 },
+          { transform: `translateZ(0px) rotate${rotAxis}(0deg) translateZ(0px)`, opacity: 1 }
+        ];
+      } else if (effect === "kenburns") {
+        outEl.style.zIndex = "1"; inEl.style.zIndex = "2";
+        outFrames = [{ transform: "scale(1)", opacity: 1 }, { transform: "scale(1.12)", opacity: 0 }];
+        inFrames = [{ transform: "scale(1.08)", opacity: 0 }, { transform: "scale(1)", opacity: 1 }];
+      } else if (effect === "cards") {
+        outEl.style.zIndex = "1"; inEl.style.zIndex = "2";
+        outFrames = [{ transform: "translateX(0%) scale(1) rotateY(0deg)", opacity: 1 }, { transform: `translateX(${-dir * 55}%) scale(0.82) rotateY(${dir * 22}deg)`, opacity: 0 }];
+        inFrames = [{ transform: `translateX(${dir * 85}%) scale(0.85) rotateY(${-dir * 20}deg)`, opacity: 0.2 }, { transform: "translateX(0%) scale(1) rotateY(0deg)", opacity: 1 }];
+      }
+
+      const a1 = outEl.animate(outFrames, { duration: dur, easing, fill: "forwards" });
+      const a2 = inEl.animate(inFrames, { duration: dur, easing, fill: "forwards" });
+      Promise.all([a1.finished, a2.finished]).finally(() => {
+        container.innerHTML = "";
+        container.appendChild(createSlideEl(room.slides[state.currentIndex]));
+        state.isAnimating = false;
+      });
+    }
+
+    function runBlindsTransition(prevSlide, nextSlide, dir, dur, fit) {
+      const container = $("slidesContainer");
+      container.innerHTML = "";
+      container.appendChild(createSlideEl(prevSlide));
+      const sliceCount = 10;
+      const sliceWrap = document.createElement("div");
+      sliceWrap.className = "slice-container";
+      const anims = [];
+
+      for (let i = 0; i < sliceCount; i++) {
+        const slice = document.createElement("div");
+        slice.className = "slice-item";
+        const inner = document.createElement("img");
+        inner.src = nextSlide.url;
+        inner.className = `h-full ${fit === "contain" ? "object-contain" : "object-cover"}`;
+        inner.style.width = `${sliceCount * 100}%`;
+        inner.style.maxWidth = "none";
+        inner.style.transform = `translateX(-${(i / sliceCount) * 100}%)`;
+        slice.appendChild(inner);
+        sliceWrap.appendChild(slice);
+
+        const delay = (dir > 0 ? i : sliceCount - 1 - i) * (dur * 0.045);
+        const anim = slice.animate([
+          { transform: `translateY(${i % 2 === 0 ? "-100%" : "100%"})`, opacity: 0 },
+          { transform: "translateY(0%)", opacity: 1 }
+        ], { duration: dur * 0.72, delay, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" });
+        anims.push(anim.finished);
+      }
+
+      container.appendChild(sliceWrap);
+      Promise.all(anims).finally(() => {
+        container.innerHTML = "";
+        container.appendChild(createSlideEl(nextSlide));
+        state.isAnimating = false;
+      });
+    }
+
+    function runLiquidCanvasTransition(prevSlide, nextSlide, dir, dur, fit) {
+      const stage = $("stageWrapper");
+      const fxCanvas = $("fxCanvas");
+      const w = stage.clientWidth, h = stage.clientHeight;
+      fxCanvas.width = w; fxCanvas.height = h;
+      fxCanvas.classList.remove("hidden");
+
+      const ctx = fxCanvas.getContext("2d");
+      const imgA = new Image(), imgB = new Image();
+      imgA.crossOrigin = "anonymous"; imgB.crossOrigin = "anonymous";
+      imgA.src = prevSlide.url; imgB.src = nextSlide.url;
+
+      let loaded = 0;
+      const onLoad = () => {
+        if (++loaded < 2) return;
+        const start = performance.now();
+        function drawImg(img, offsetX = 0, alpha = 1) {
+          ctx.save(); ctx.globalAlpha = alpha;
+          const ir = img.width / img.height, cr = w / h;
+          let dw, dh, dx, dy;
+          if (fit === "cover") {
+            if (ir > cr) { dh = h; dw = h * ir; dx = (w - dw) / 2; dy = 0; }
+            else { dw = w; dh = w / ir; dx = 0; dy = (h - dh) / 2; }
+          } else {
+            if (ir > cr) { dw = w; dh = w / ir; dx = 0; dy = (h - dh) / 2; }
+            else { dh = h; dw = h * ir; dx = (w - dw) / 2; dy = 0; }
+          }
+          ctx.drawImage(img, dx + offsetX, dy, dw, dh);
+          ctx.restore();
+        }
+
+        function step(now) {
+          const t = Math.min(1, (now - start) / dur);
+          const ease = 1 - Math.pow(1 - t, 3);
+          ctx.clearRect(0, 0, w, h);
+          drawImg(imgA, -dir * ease * 40, 1 - ease * 0.4);
+          const strips = 36, stripH = Math.ceil(h / strips);
+          for (let i = 0; i < strips; i++) {
+            const sy = i * stripH;
+            const wave = Math.sin(i * 0.45 + ease * Math.PI * 2) * (1 - ease) * 70 * dir;
+            ctx.save(); ctx.beginPath(); ctx.rect(0, sy, w, stripH); ctx.clip();
+            drawImg(imgB, wave + dir * (1 - ease) * 90, ease);
+            ctx.restore();
+          }
+          if (t < 1) requestAnimationFrame(step);
+          else {
+            fxCanvas.classList.add("hidden");
+            $("slidesContainer").innerHTML = "";
+            $("slidesContainer").appendChild(createSlideEl(nextSlide));
+            state.isAnimating = false;
+          }
+        }
+        requestAnimationFrame(step);
+      };
+      imgA.onload = onLoad; imgB.onload = onLoad;
+    }
+
+    function nextSlide() {
+      const r = getActiveRoom();
+      if (!r || r.slides.length < 2) return;
+      if (state.shuffle) {
+        let idx = Math.floor(Math.random() * r.slides.length);
+        if (idx === state.currentIndex) idx = (idx + 1) % r.slides.length;
+        goToSlide(idx, 1);
+      } else {
+        goToSlide((state.currentIndex + 1) % r.slides.length, 1);
+      }
+    }
+
+    function prevSlide() {
+      const r = getActiveRoom();
+      if (r?.slides.length > 1) goToSlide((state.currentIndex - 1 + r.slides.length) % r.slides.length, -1);
+    }
+
+    function startAutoplay() {
+      const r = getActiveRoom();
+      if (!r || r.slides.length < 2) return;
+      state.isPlaying = true;
+      $("playLabel").textContent = "Pausar";
+      state.lastTick = performance.now();
+      const loop = (now) => {
+        if (!state.isPlaying) return;
+        const interval = getActiveRoom()?.interval || 3500;
+        const elapsed = now - state.lastTick;
+        $("progressBar").style.width = `${Math.min(100, (elapsed / interval) * 100)}%`;
+        if (elapsed >= interval) { state.lastTick = now; $("progressBar").style.width = "0%"; nextSlide(); }
+        state.progressRaf = requestAnimationFrame(loop);
+      };
+      state.progressRaf = requestAnimationFrame(loop);
+    }
+
+    function stopAutoplay() {
+      state.isPlaying = false;
+      $("playLabel").textContent = "Reproducir";
+      if (state.progressRaf) cancelAnimationFrame(state.progressRaf);
+      $("progressBar").style.width = "0%";
+    }
+
+    // Events
+    $("toggleViewBtn").onclick = () => applyViewMode(!state.viewMode);
+    $("copyLinkBtn").onclick = async () => {
+      const room = getActiveRoom();
+      if (!room) return;
+      await navigator.clipboard.writeText(getShareUrl(room.id));
+      $("copyLinkLabel").textContent = "¡Link copiado!";
+      setTimeout(() => $("copyLinkLabel").textContent = "Copiar link de sala", 1800);
+    };
+    $("uploadBtn").onclick = () => $("fileInput").click();
+    $("fileInput").onchange = (e) => { handleFiles(e.target.files); e.target.value = ""; };
+    $("prevBtn").onclick = prevSlide;
+    $("nextBtn").onclick = nextSlide;
+    $("playBtn").onclick = () => state.isPlaying ? stopAutoplay() : startAutoplay();
+    $("shuffleBtn").onclick = () => {
+      state.shuffle = !state.shuffle;
+      $("shuffleBtn").classList.toggle("bg-sky-500", state.shuffle);
+      $("shuffleBtn").classList.toggle("text-slate-950", state.shuffle);
+    };
+    $("fullscreenBtn").onclick = () => !document.fullscreenElement ? $("stageWrapper").requestFullscreen?.() : document.exitFullscreen?.();
+    $("fitBtn").onclick = async () => {
+      const r = getActiveRoom(); if (!r) return;
+      r.fit = r.fit === "cover" ? "contain" : "cover";
+      $("fitLabel").textContent = r.fit === "cover" ? "Cubrir" : "Contener";
+      await persistRoom(r);
+      renderSlideImmediate();
+    };
+    $("effectSelect").onchange = async (e) => { const r = getActiveRoom(); if (r) { r.effect = e.target.value; await persistRoom(r); } };
+    $("directionSelect").onchange = async (e) => { const r = getActiveRoom(); if (r) { r.direction = e.target.value; await persistRoom(r); } };
+    $("durationRange").oninput = async (e) => { const r = getActiveRoom(); if (r) { r.duration = Number(e.target.value); $("durationVal").textContent = `${r.duration}ms`; await persistRoom(r); } };
+    $("intervalRange").oninput = async (e) => { const r = getActiveRoom(); if (r) { r.interval = Number(e.target.value); $("intervalVal").textContent = `${(r.interval / 1000).toFixed(1)}s`; await persistRoom(r); } };
+
+    $("roomSelect").onchange = () => {
+      stopAutoplay();
+      state.activeRoomId = $("roomSelect").value;
+      state.currentIndex = 0;
+      renderRoomSelect();
+      renderSlideImmediate();
+      renderThumbs();
+    };
+
+    $("newRoomBtn").onclick = async () => {
+      const name = prompt("Nombre de la nueva sala:", `Sala ${state.rooms.length + 1}`);
+      if (!name?.trim()) return;
+      const id = `${name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${Math.random().toString(36).slice(2, 6)}`;
+      const room = { id, name: name.trim(), effect: "parallax", direction: "horizontal", duration: 700, interval: 3500, fit: "cover", slides: [] };
+      state.rooms.push(room);
+      state.activeRoomId = id;
+      state.currentIndex = 0;
+      await persistRoom(room);
+      renderRoomSelect();
+      renderSlideImmediate();
+      renderThumbs();
+    };
+
+    $("renameRoomBtn").onclick = async () => {
+      const r = getActiveRoom(); if (!r) return;
+      const name = prompt("Nuevo nombre:", r.name);
+      if (!name?.trim()) return;
+      r.name = name.trim();
+      await persistRoom(r);
+      renderRoomSelect();
+      updateMeta();
+    };
+
+    $("deleteRoomBtn").onclick = async () => {
+      if (state.rooms.length <= 1) return alert("Debe existir al menos una sala.");
+      const r = getActiveRoom(); if (!r) return;
+      state.rooms = state.rooms.filter(x => x.id !== r.id);
+      await deleteDoc(doc(db, "salas", r.id)).catch(() => {});
+      state.activeRoomId = state.rooms[0].id;
+      state.currentIndex = 0;
+      renderRoomSelect();
+      renderSlideImmediate();
+      renderThumbs();
+    };
+
+    // Drag & drop + Paste + Keyboard + Swipe
+    ["dragenter", "dragover"].forEach(ev => $("stageWrapper").addEventListener(ev, (e) => { e.preventDefault(); $("dropOverlay").classList.remove("hidden"); }));
+    ["dragleave", "drop"].forEach(ev => $("stageWrapper").addEventListener(ev, (e) => { e.preventDefault(); $("dropOverlay").classList.add("hidden"); }));
+    $("stageWrapper").addEventListener("drop", (e) => { if (e.dataTransfer?.files?.length) handleFiles(e.dataTransfer.files); });
+    window.addEventListener("paste", (e) => {
+      const files = [];
+      for (const item of (e.clipboardData?.items || [])) {
+        if (item.type.startsWith("image/")) { const f = item.getAsFile(); if (f) files.push(f); }
+      }
+      if (files.length) handleFiles(files);
+    });
+    window.addEventListener("keydown", (e) => {
+      if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+      if (e.key === "ArrowRight") nextSlide();
+      else if (e.key === "ArrowLeft") prevSlide();
+      else if (e.key === " ") { e.preventDefault(); state.isPlaying ? stopAutoplay() : startAutoplay(); }
+    });
+    let touchStartX = null;
+    $("stageWrapper").addEventListener("pointerdown", (e) => { if (!e.target.closest("button")) touchStartX = e.clientX; });
+    $("stageWrapper").addEventListener("pointerup", (e) => {
+      if (touchStartX === null) return;
+      const dx = e.clientX - touchStartX; touchStartX = null;
+      if (Math.abs(dx) > 45) { dx < 0 ? nextSlide() : prevSlide(); }
+    });
+
+    // Init
+    async function init() {
+      const params = new URLSearchParams(window.location.search);
+      const requestedRoomId = params.get("sala");
+
+      try {
+        if (requestedRoomId) {
+          const snap = await getDoc(doc(db, "salas", requestedRoomId));
+          if (snap.exists()) {
+            state.rooms = [snap.data()];
+            state.activeRoomId = requestedRoomId;
+            applyViewMode(true);
+          }
+        }
+        if (!state.rooms.length) {
+          const snaps = await getDocs(collection(db, "salas"));
+          snaps.forEach(d => state.rooms.push(d.data()));
+        }
+      } catch (err) {
+        showBanner(`No se pudo leer Firestore (${err.code || err.message}). Revisa tus reglas de seguridad.`);
+      }
+
+      if (!state.rooms.length) {
+        const def = { id: "sala-principal", name: "Sala Principal", effect: "parallax", direction: "horizontal", duration: 700, interval: 3500, fit: "cover", slides: [] };
+        state.rooms = [def];
+        await persistRoom(def);
+      }
+
+      state.activeRoomId = state.activeRoomId || state.rooms[0].id;
+      renderRoomSelect();
+      renderSlideImmediate();
+      renderThumbs();
+    }
+
+    init();
+  </script>
+</body>
+</html>
