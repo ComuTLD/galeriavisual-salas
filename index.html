@@ -38,8 +38,12 @@
 
       <div class="flex flex-wrap items-center gap-2">
         <button id="toggleViewBtn" type="button"
-          class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700 transition cursor-pointer">
-          Modo Visualización
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700 transition cursor-pointer">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+            <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
+          </svg>
+          Vista previa
         </button>
         <button id="copyLinkBtn" type="button"
           class="px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-500 text-slate-950 hover:bg-sky-400 transition cursor-pointer">
@@ -100,10 +104,23 @@
           <p class="text-xs text-slate-400 mt-1">Se optimizarán a WebP y se guardarán en la sala</p>
         </div>
 
-        <button id="prevBtn" type="button" aria-label="Anterior" class="absolute left-3 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-slate-900/80 border border-slate-700 flex items-center justify-center hover:bg-slate-800 cursor-pointer">&#10094;</button>
-        <button id="nextBtn" type="button" aria-label="Siguiente" class="absolute right-3 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-slate-900/80 border border-slate-700 flex items-center justify-center hover:bg-slate-800 cursor-pointer">&#10095;</button>
+        <!-- Floating Fullscreen / Preview HUD (only visible in View/Preview mode) -->
+        <div id="viewHud" class="hidden absolute top-3 right-3 z-40 flex items-center gap-2 transition-opacity duration-300">
+          <button id="hudPlayBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900/80 backdrop-blur border border-slate-700 text-slate-100 hover:bg-slate-800 cursor-pointer">
+            <span id="hudPlayLabel">Reproducir</span>
+          </button>
+          <button id="hudFsBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900/80 backdrop-blur border border-slate-700 text-slate-100 hover:bg-slate-800 cursor-pointer">
+            Pantalla completa
+          </button>
+          <button id="hudCloseBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-500 text-slate-950 hover:bg-sky-400 cursor-pointer">
+            Cerrar vista previa
+          </button>
+        </div>
 
-        <div class="absolute bottom-3 left-3 right-3 z-30 flex items-center justify-between gap-2 pointer-events-none">
+        <button id="prevBtn" type="button" aria-label="Anterior" class="hud-fade absolute left-3 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-slate-900/80 border border-slate-700 flex items-center justify-center hover:bg-slate-800 transition-opacity duration-300 cursor-pointer">&#10094;</button>
+        <button id="nextBtn" type="button" aria-label="Siguiente" class="hud-fade absolute right-3 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-slate-900/80 border border-slate-700 flex items-center justify-center hover:bg-slate-800 transition-opacity duration-300 cursor-pointer">&#10095;</button>
+
+        <div id="captionBar" class="hud-fade absolute bottom-3 left-3 right-3 z-30 flex items-center justify-between gap-2 pointer-events-none transition-opacity duration-300">
           <div class="px-2.5 py-1 rounded-md bg-slate-900/80 border border-slate-700 text-xs font-medium truncate max-w-[70%]"><span id="slideTitle">—</span></div>
           <div class="px-2.5 py-1 rounded-md bg-slate-900/80 border border-slate-700 text-xs font-mono"><span id="slideCounter">0 / 0</span></div>
         </div>
@@ -310,14 +327,41 @@
       return url.toString();
     }
 
-    function applyViewMode(isView) {
+    let hudHideTimer = null;
+    function showHudTemporarily() {
+      if (!state.viewMode) return;
+      document.querySelectorAll(".hud-fade, #viewHud").forEach(el => el.classList.remove("opacity-0"));
+      clearTimeout(hudHideTimer);
+      hudHideTimer = setTimeout(() => {
+        if (state.viewMode) {
+          document.querySelectorAll(".hud-fade, #viewHud").forEach(el => el.classList.add("opacity-0"));
+        }
+      }, 2600);
+    }
+
+    function applyViewMode(isView, isSharedLink = false) {
       state.viewMode = isView;
+      const stage = $("stageWrapper");
       $("modeBadge").textContent = isView ? "Visualización" : "Editor";
-      $("toggleViewBtn").textContent = isView ? "Volver al Editor" : "Modo Visualización";
       $("roomBar").classList.toggle("hidden", isView);
       $("thumbSection").classList.toggle("hidden", isView);
       $("effectControls").classList.toggle("hidden", isView);
       $("slidersRow").classList.toggle("hidden", isView);
+      $("viewHud").classList.toggle("hidden", !isView);
+      $("hudCloseBtn").classList.toggle("hidden", isSharedLink);
+
+      if (isView) {
+        document.body.classList.add("overflow-hidden");
+        stage.classList.remove("relative", "w-full", "aspect-[16/9]", "min-h-[280px]", "max-h-[70vh]");
+        stage.classList.add("fixed", "inset-0", "w-screen", "h-screen", "z-50");
+        showHudTemporarily();
+      } else {
+        document.body.classList.remove("overflow-hidden");
+        stage.classList.remove("fixed", "inset-0", "w-screen", "h-screen", "z-50");
+        stage.classList.add("relative", "w-full", "aspect-[16/9]", "min-h-[280px]", "max-h-[70vh]");
+        clearTimeout(hudHideTimer);
+        document.querySelectorAll(".hud-fade, #viewHud").forEach(el => el.classList.remove("opacity-0"));
+      }
     }
 
     function renderRoomSelect() {
@@ -668,6 +712,7 @@
       if (!r || r.slides.length < 2) return;
       state.isPlaying = true;
       $("playLabel").textContent = "Pausar";
+      $("hudPlayLabel").textContent = "Pausar";
       state.lastTick = performance.now();
       const loop = (now) => {
         if (!state.isPlaying) return;
@@ -683,12 +728,20 @@
     function stopAutoplay() {
       state.isPlaying = false;
       $("playLabel").textContent = "Reproducir";
+      $("hudPlayLabel").textContent = "Reproducir";
       if (state.progressRaf) cancelAnimationFrame(state.progressRaf);
       $("progressBar").style.width = "0%";
     }
 
     // Events
-    $("toggleViewBtn").onclick = () => applyViewMode(!state.viewMode);
+    $("toggleViewBtn").onclick = () => applyViewMode(true, false);
+    $("hudCloseBtn").onclick = () => {
+      if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+      applyViewMode(false);
+    };
+    $("hudPlayBtn").onclick = () => state.isPlaying ? stopAutoplay() : startAutoplay();
+    $("hudFsBtn").onclick = () => !document.fullscreenElement ? $("stageWrapper").requestFullscreen?.().catch(() => {}) : document.exitFullscreen?.().catch(() => {});
+    $("stageWrapper").addEventListener("pointermove", showHudTemporarily);
     $("copyLinkBtn").onclick = async () => {
       const room = getActiveRoom();
       if (!room) return;
@@ -782,7 +835,9 @@
     });
     window.addEventListener("keydown", (e) => {
       if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
-      if (e.key === "ArrowRight") nextSlide();
+      if (e.key === "Escape" && state.viewMode && !$("hudCloseBtn").classList.contains("hidden")) {
+        applyViewMode(false);
+      } else if (e.key === "ArrowRight") nextSlide();
       else if (e.key === "ArrowLeft") prevSlide();
       else if (e.key === " ") { e.preventDefault(); state.isPlaying ? stopAutoplay() : startAutoplay(); }
     });
@@ -798,6 +853,7 @@
     async function init() {
       const params = new URLSearchParams(window.location.search);
       const requestedRoomId = params.get("sala");
+      let openedViaSharedLink = false;
 
       try {
         if (requestedRoomId) {
@@ -808,7 +864,8 @@
             room.slidesLoaded = true;
             state.rooms = [room];
             state.activeRoomId = requestedRoomId;
-            applyViewMode(true);
+            openedViaSharedLink = true;
+            applyViewMode(true, true);
           }
         }
         if (!state.rooms.length) {
@@ -836,6 +893,10 @@
       renderRoomSelect();
       renderSlideImmediate();
       renderThumbs();
+
+      if (openedViaSharedLink && active?.slides.length >= 2) {
+        startAutoplay();
+      }
     }
 
     init();
