@@ -124,7 +124,7 @@
           <div class="px-2.5 py-1 rounded-md bg-slate-900/80 border border-slate-700 text-xs font-medium truncate max-w-[70%]"><span id="slideTitle">—</span></div>
           <div class="px-2.5 py-1 rounded-md bg-slate-900/80 border border-slate-700 text-xs font-mono"><span id="slideCounter">0 / 0</span></div>
         </div>
-        <div class="absolute bottom-0 left-0 right-0 h-1 bg-slate-800 z-30"><div id="progressBar" class="h-full bg-sky-500 w-0"></div></div>
+        <div id="progressWrap" class="absolute bottom-0 left-0 right-0 h-1 bg-slate-800 z-30"><div id="progressBar" class="h-full bg-sky-500 w-0"></div></div>
       </div>
 
       <!-- Controls -->
@@ -329,11 +329,11 @@
 
     let hudHideTimer = null;
     function showHudTemporarily() {
-      if (!state.viewMode) return;
+      if (!state.viewMode || state.isSharedLink) return;
       document.querySelectorAll(".hud-fade, #viewHud").forEach(el => el.classList.remove("opacity-0"));
       clearTimeout(hudHideTimer);
       hudHideTimer = setTimeout(() => {
-        if (state.viewMode) {
+        if (state.viewMode && !state.isSharedLink) {
           document.querySelectorAll(".hud-fade, #viewHud").forEach(el => el.classList.add("opacity-0"));
         }
       }, 2600);
@@ -341,20 +341,27 @@
 
     function applyViewMode(isView, isSharedLink = false) {
       state.viewMode = isView;
+      state.isSharedLink = isSharedLink;
       const stage = $("stageWrapper");
       $("modeBadge").textContent = isView ? "Visualización" : "Editor";
       $("roomBar").classList.toggle("hidden", isView);
       $("thumbSection").classList.toggle("hidden", isView);
       $("effectControls").classList.toggle("hidden", isView);
       $("slidersRow").classList.toggle("hidden", isView);
-      $("viewHud").classList.toggle("hidden", !isView);
+      $("viewHud").classList.toggle("hidden", !isView || isSharedLink);
       $("hudCloseBtn").classList.toggle("hidden", isSharedLink);
+      $("captionBar").classList.toggle("hidden", isSharedLink);
+      $("progressWrap").classList.toggle("hidden", isSharedLink);
+      if (isSharedLink) {
+        $("prevBtn").classList.add("hidden");
+        $("nextBtn").classList.add("hidden");
+      }
 
       if (isView) {
         document.body.classList.add("overflow-hidden");
         stage.classList.remove("relative", "w-full", "aspect-[16/9]", "min-h-[280px]", "max-h-[70vh]");
         stage.classList.add("fixed", "inset-0", "w-screen", "h-screen", "z-50");
-        showHudTemporarily();
+        if (!isSharedLink) showHudTemporarily();
       } else {
         document.body.classList.remove("overflow-hidden");
         stage.classList.remove("fixed", "inset-0", "w-screen", "h-screen", "z-50");
@@ -391,8 +398,8 @@
       const room = getActiveRoom();
       const slides = room?.slides || [];
       $("emptyState").classList.toggle("hidden", slides.length > 0);
-      $("prevBtn").classList.toggle("hidden", slides.length < 2);
-      $("nextBtn").classList.toggle("hidden", slides.length < 2);
+      $("prevBtn").classList.toggle("hidden", state.isSharedLink || slides.length < 2);
+      $("nextBtn").classList.toggle("hidden", state.isSharedLink || slides.length < 2);
       $("countBadge").textContent = slides.length;
       $("slideTitle").textContent = slides.length ? (slides[state.currentIndex]?.name || "Imagen") : (room?.name || "Sin imágenes");
       $("slideCounter").textContent = slides.length ? `${state.currentIndex + 1} / ${slides.length}` : "0 / 0";
